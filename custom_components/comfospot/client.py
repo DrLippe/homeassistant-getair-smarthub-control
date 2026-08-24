@@ -488,6 +488,59 @@ class ComfoSpot:
             self._last_active_stages[addr] = stage
             self._last_directions[addr] = direction
 
+    def set_operating_state(
+        self, addr: int, direction: int, stage: float | None = None
+    ) -> None:
+        """Atomically select airflow direction and an optional exact fan stage.
+
+        Integration-managed party and travel profiles require direction and
+        speed to change together. Native modes also need to leave any active
+        manufacturer preset and restore the previous stage when selected while
+        the zone is stopped in night mode.
+        """
+        direction &= MODE_DIRECTION_MASK
+        if direction not in (0x00, 0x01, 0x02):
+            raise ComfoSpotError(f"Unsupported ventilation direction: {direction}")
+
+        if stage is not None:
+            stage = float(stage)
+            if stage <= 0:
+                raise ComfoSpotError("Operating modes require a positive fan stage")
+            stage = max(MIN_STAGE, min(MAX_STAGE, stage))
+
+        with self._lock:
+            self._ensure()
+            client = self._client
+            current_mode = _u8(client.state, (addr, PID_MODE)) or 0
+            current_stage = _f32(client.state, (addr, PID_SPEED))
+            properties = []
+
+            if current_mode & MODE_PRESET_MASK:
+                properties.append((10, PID_MODE_UNTIL, struct.pack("<I", 0)))
+
+            properties.append((6, PID_MODE, bytes([direction])))
+
+            target_stage = stage
+            if target_stage is None and (
+                current_stage is None or current_stage <= 0
+            ):
+                target_stage = self._last_active_stages.get(addr, DEFAULT_STAGE)
+
+            if target_stage is not None:
+                properties.append(
+                    (9, PID_SPEED, struct.pack("<f", target_stage))
+                )
+
+            reply = client.set_properties(addr, properties)
+            if reply is None:
+                raise ComfoSpotError(
+                    "No reply from gateway when setting ventilation operating mode"
+                )
+
+            self._last_directions[addr] = direction
+            if target_stage is not None:
+                self._last_active_stages[addr] = target_stage
+
     def set_preset(
         self, addr: int, preset: str, duration_minutes: int | None = None
     ) -> None:

@@ -35,7 +35,11 @@ show up as native Home Assistant entities, set up entirely through the UI.
 ## Features
 
 - 🌀 **Fan control** per zone — off or continuously adjustable from 0.5–4.0
-- 🌙 **Manufacturer presets** — normal, night, boost ventilation, and automatic
+- ↔️ **Airflow modes in the fan entity** — supply, exhaust, and alternating
+- 🎉 **Party mode** — alternating ventilation at full speed (stage 4.0)
+- 🧳 **Travel mode** — alternating ventilation at minimum speed (stage 0.5)
+- ☀️ **Summer mode** — alternating from 09:00–21:00, exhaust from 21:00–09:00
+- 🌙 **Manufacturer night mode** — used internally when turning a zone off
 - ⏲️ **Configurable night and boost durations** — 5–1,440 minutes, default 60
 - 🎯 **Target temperature** as a `number` entity (15–30 °C)
 - 🌡️ **Temperature** and 💧 **humidity** per zone
@@ -84,7 +88,7 @@ observed in the manufacturer app.
 
 | Entity | Type | Notes |
 | --- | --- | --- |
-| `fan.<zone>` | Fan | Continuous speed 0.5–4.0 and normal/night/boost/automatic presets |
+| `fan.<zone>` | Fan | Continuous speed 0.5–4.0 and supply/exhaust/alternating/party/travel/summer modes |
 | `number.<zone>_target_temperature` | Number | 15–30 °C |
 | `sensor.<zone>_temperature` | Sensor | Indoor temperature |
 | `sensor.<zone>_humidity` | Sensor | Indoor relative humidity |
@@ -105,8 +109,20 @@ sub-device linked to it.
 
 Turning a fan off activates the manufacturer's timed **night mode** and sets
 its speed to zero. Turning it back on restores the last active speed and airflow
-direction. **Boost** activates timed maximum-speed ventilation, and
-**automatic** lets the hub manage the current airflow direction and speed.
+direction. Native **supply**, **exhaust**, and **alternating** airflow modes are
+available directly as fan presets as well as through the existing select entity.
+
+The integration also provides three additional fan presets:
+
+- **Party** selects alternating ventilation at stage 4.0 (100%).
+- **Travel** selects alternating ventilation at stage 0.5 (12.5%).
+- **Summer** automatically selects alternating ventilation from 09:00 until
+  21:00 and exhaust ventilation from 21:00 until 09:00, using Home Assistant's
+  configured local time zone.
+
+Party, travel, and summer profiles are restored after a Home Assistant restart.
+Changing the fan speed or ventilation direction manually ends the active
+integration-managed profile.
 
 ## How it works
 

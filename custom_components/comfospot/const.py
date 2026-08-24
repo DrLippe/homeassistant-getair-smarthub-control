@@ -85,6 +85,32 @@ MODES: dict[str, int] = {
 }
 MODES_INV: dict[int, str] = {v: k for k, v in MODES.items()}
 
+# The fan entity exposes native airflow directions together with operating
+# profiles implemented by this integration. Manufacturer presets remain an
+# internal transport detail; in particular, night mode still powers fans off.
+FAN_MODE_SUPPLY = "supply"
+FAN_MODE_EXHAUST = "exhaust"
+FAN_MODE_ALTERNATING = "alternating"
+FAN_MODE_PARTY = "party"
+FAN_MODE_TRAVEL = "travel"
+FAN_MODE_SUMMER = "summer"
+
+FAN_OPERATING_MODES: tuple[str, ...] = (
+    FAN_MODE_SUPPLY,
+    FAN_MODE_EXHAUST,
+    FAN_MODE_ALTERNATING,
+    FAN_MODE_PARTY,
+    FAN_MODE_TRAVEL,
+    FAN_MODE_SUMMER,
+)
+MANAGED_FAN_MODES: frozenset[str] = frozenset(
+    (FAN_MODE_PARTY, FAN_MODE_TRAVEL, FAN_MODE_SUMMER)
+)
+
+SUMMER_DAY_START_HOUR = 9
+SUMMER_NIGHT_START_HOUR = 21
+MODE_STORAGE_VERSION = 1
+
 # Zone FlakeObject UUID base (last byte varies per zone/system object)
 ZONE_UUID_BASE = bytes.fromhex("abbc92414886407f8e36e26d0b6477")  # 15 bytes
 ZONE_UUID_LAST_RANGE = range(0x6C, 0x74)

@@ -18,6 +18,22 @@
     }
   },
   "entity": {
+    "fan": {
+      "ventilation": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "supply": "Supply air",
+              "exhaust": "Exhaust air",
+              "alternating": "Alternating",
+              "party": "Party",
+              "travel": "Travel",
+              "summer": "Summer"
+            }
+          }
+        }
+      }
+    },
     "sensor": {
       "air_quality": {
         "name": "Air quality index"

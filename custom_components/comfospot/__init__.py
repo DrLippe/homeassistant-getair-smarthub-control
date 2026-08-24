@@ -38,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         await coordinator.async_config_entry_first_refresh()
+        await coordinator.async_initialize_operating_modes()
     except ConfigEntryNotReady:
         await hass.async_add_executor_job(api.close)
         raise

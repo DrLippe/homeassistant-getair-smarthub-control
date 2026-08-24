@@ -9,13 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .client import percentage_to_stage, stage_to_percentage
-from .const import (
-    DOMAIN,
-    MODE_PRESET_MASK,
-    PRESET_MODES,
-    PRESET_MODES_INV,
-    PRESET_NIGHT,
-)
+from .const import DOMAIN, FAN_OPERATING_MODES, PRESET_NIGHT
 from .coordinator import ComfoSpotCoordinator
 from .entity import ComfoSpotZoneEntity
 
@@ -36,6 +30,7 @@ class ComfoSpotFan(ComfoSpotZoneEntity, FanEntity):
     """A ComfoSpot ventilation zone as a fan."""
 
     _attr_name = None  # use the device/zone name
+    _attr_translation_key = "ventilation"
     _attr_supported_features = (
         FanEntityFeature.SET_SPEED
         | FanEntityFeature.PRESET_MODE
@@ -43,7 +38,7 @@ class ComfoSpotFan(ComfoSpotZoneEntity, FanEntity):
         | FanEntityFeature.TURN_OFF
     )
     _attr_speed_count = 100
-    _attr_preset_modes = list(PRESET_MODES)
+    _attr_preset_modes = list(FAN_OPERATING_MODES)
 
     def __init__(self, coordinator: ComfoSpotCoordinator, addr: int) -> None:
         super().__init__(coordinator, addr)
@@ -70,11 +65,14 @@ class ComfoSpotFan(ComfoSpotZoneEntity, FanEntity):
 
     @property
     def preset_mode(self) -> str | None:
-        """Decode the vendor preset independently of airflow direction."""
-        raw_mode = self._zone.get("mode")
-        if raw_mode is None:
-            return None
-        return PRESET_MODES_INV.get(raw_mode & MODE_PRESET_MASK)
+        """Expose airflow direction and integration-managed operating modes."""
+        return self.coordinator.operating_mode(self._addr)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, float] | None:
+        """Expose the exact native stage without percentage rounding."""
+        speed = self._zone.get("speed")
+        return None if speed is None else {"fan_stage": round(float(speed), 3)}
 
     async def async_set_percentage(self, percentage: int) -> None:
         if percentage <= 0:
@@ -85,8 +83,8 @@ class ComfoSpotFan(ComfoSpotZoneEntity, FanEntity):
         await self.coordinator.async_request_refresh()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Apply normal, night, boost, or automatic manufacturer operation."""
-        await self.coordinator.async_set_preset(self._addr, preset_mode)
+        """Apply native ventilation or a party, travel, or summer profile."""
+        await self.coordinator.async_set_operating_mode(self._addr, preset_mode)
         await self.coordinator.async_request_refresh()
 
     async def async_turn_on(

@@ -1,0 +1,22 @@
+{
+  "entity": {
+    "fan": {
+      "ventilation": {
+        "default": "mdi:fan",
+        "state_attributes": {
+          "preset_mode": {
+            "default": "mdi:fan",
+            "state": {
+              "supply": "mdi:arrow-right-bold",
+              "exhaust": "mdi:arrow-left-bold",
+              "alternating": "mdi:swap-horizontal",
+              "party": "mdi:party-popper",
+              "travel": "mdi:bag-suitcase",
+              "summer": "mdi:white-balance-sunny"
+            }
+          }
+        }
+      }
+    }
+  }
+}
