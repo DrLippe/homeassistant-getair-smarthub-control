@@ -55,7 +55,7 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
         )
         self.entry = entry
         self.api = api
-        self._operating_modes: dict[int, str] = {}
+        self._operating_modes: dict[str, str] = {}
         self._mode_store: Store[dict] = Store(
             hass,
             MODE_STORAGE_VERSION,
@@ -72,7 +72,8 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
                     if mode not in MANAGED_FAN_MODES:
                         continue
                     try:
-                        self._operating_modes[int(address)] = mode
+                        if isinstance(address, str) and address in self.data.get("zones", {}):
+                            self._operating_modes[address] = mode
                     except (TypeError, ValueError):
                         _LOGGER.warning(
                             "Ignoring invalid stored zone address %r", address
@@ -89,7 +90,7 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
         )
         self.entry.async_on_unload(unsubscribe)
 
-    def operating_mode(self, addr: int) -> str | None:
+    def operating_mode(self, addr: str) -> str | None:
         """Return the managed profile or the hardware's current airflow mode."""
         zone = self.data.get("zones", {}).get(addr, {})
         raw_mode = zone.get("mode")
@@ -109,7 +110,7 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
             return MODES[FAN_MODE_ALTERNATING]
         return MODES[FAN_MODE_EXHAUST]
 
-    async def async_set_operating_mode(self, addr: int, mode: str) -> None:
+    async def async_set_operating_mode(self, addr: str, mode: str) -> None:
         """Apply native airflow modes or integration-managed fan profiles."""
         if mode not in FAN_OPERATING_MODES:
             raise HomeAssistantError(
@@ -144,7 +145,7 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
             {"zones": {str(addr): mode for addr, mode in self._operating_modes.items()}}
         )
 
-    async def _async_clear_operating_mode(self, addr: int) -> None:
+    async def _async_clear_operating_mode(self, addr: str) -> None:
         """Stop a managed profile after a manual speed or direction change."""
         if self._operating_modes.pop(addr, None) is not None:
             await self._async_save_operating_modes()
@@ -193,12 +194,12 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
         except OSError as err:
             raise UpdateFailed(f"Connection error: {err}") from err
 
-    async def async_set_stage(self, addr: int, stage: float) -> None:
+    async def async_set_stage(self, addr: str, stage: float) -> None:
         """Set the fan stage for a zone (executor)."""
         await self.hass.async_add_executor_job(self.api.set_stage, addr, stage)
         await self._async_clear_operating_mode(addr)
 
-    async def async_set_preset(self, addr: int, preset: str) -> None:
+    async def async_set_preset(self, addr: str, preset: str) -> None:
         """Set a vendor preset, using the configured duration when required."""
         duration: int | None = None
         if preset == PRESET_NIGHT:
@@ -214,11 +215,11 @@ class ComfoSpotCoordinator(DataUpdateCoordinator[dict]):
         )
         await self._async_clear_operating_mode(addr)
 
-    async def async_set_mode(self, addr: int, mode: int) -> None:
+    async def async_set_mode(self, addr: str, mode: int) -> None:
         """Set the ventilation mode for a zone (executor)."""
         await self.hass.async_add_executor_job(self.api.set_mode, addr, mode)
         await self._async_clear_operating_mode(addr)
 
-    async def async_set_target_temp(self, addr: int, temp: float) -> None:
+    async def async_set_target_temp(self, addr: str, temp: float) -> None:
         """Set the target temperature for a zone (executor)."""
         await self.hass.async_add_executor_job(self.api.set_target_temp, addr, temp)

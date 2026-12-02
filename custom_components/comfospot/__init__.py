@@ -5,13 +5,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 from .client import ComfoSpot, ComfoSpotError
 from .const import DEFAULT_PORT, DOMAIN
 from .coordinator import ComfoSpotCoordinator
 
-PLATFORMS: list[Platform] = [Platform.FAN, Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.BUTTON, Platform.FAN, Platform.NUMBER, Platform.SELECT, Platform.SENSOR]
 
 import re as _re
 
@@ -29,6 +29,59 @@ _UID_MIGRATIONS = {
 }
 
 
+def _migrate_zone_registry(hass: HomeAssistant, entry: ConfigEntry, zones: dict) -> None:
+    """Preserve entity_ids by migrating old address-based registry entries.
+
+    The stored device's original controller name, not its current address, is
+    the authority. Ambiguous or unnamed legacy devices are left untouched.
+    """
+    devices = dr.async_get(hass)
+    entities = er.async_get(hass)
+    names = {key: key for key in zones}
+    prefix = f"{entry.entry_id}_zone"
+
+    for device in list(devices.devices.values()):
+        old = next(
+            (ident for domain, ident in device.identifiers
+             if domain == DOMAIN and ident.startswith(prefix)
+             and ident[len(prefix):].isdigit()), None
+        )
+        if old is None:
+            continue
+        # The device registry retains its original reported name across
+        # address changes; do not use name_by_user as an identity source.
+        name = (device.name or "").strip().casefold()
+        if name not in names:
+            continue
+        addr = old[len(prefix):]
+        old_part = f"{prefix}{addr}_"
+        new_part = f"{prefix}_name_{name}_"
+        matching = [
+            entity for entity in list(entities.entities.values())
+            if entity.config_entry_id == entry.entry_id
+            and entity.device_id == device.id
+            and entity.unique_id.startswith(old_part)
+        ]
+        if any(entities.async_get_entity_id(
+            entity.domain, DOMAIN,
+            new_part + entity.unique_id[len(old_part):]
+        ) not in (None, entity.entity_id) for entity in matching):
+            continue
+        for entity in matching:
+            entities.async_update_entity(
+                entity.entity_id,
+                new_unique_id=new_part + entity.unique_id[len(old_part):],
+            )
+        new_identifier = (DOMAIN, f"{prefix}_name_{name}")
+        if devices.async_get_device(identifiers={new_identifier}) not in (None, device):
+            continue
+        devices.async_update_device(
+            device.id,
+            new_identifiers=(device.identifiers - {(DOMAIN, old)})
+                            | {new_identifier},
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up ComfoSpot from a config entry."""
     _remove_stale_entities(hass, entry)
@@ -38,6 +91,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     try:
         await coordinator.async_config_entry_first_refresh()
+        _migrate_zone_registry(hass, entry, coordinator.data['zones'])
         await coordinator.async_initialize_operating_modes()
     except ConfigEntryNotReady:
         await hass.async_add_executor_job(api.close)

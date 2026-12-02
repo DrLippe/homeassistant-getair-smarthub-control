@@ -23,6 +23,22 @@ from .const import (
     MODE_DIRECTION_MASK,
     MODE_PRESET_MASK,
     PID_HUMIDITY,
+    PID_ZONE_NUMBER,
+    PID_ZONE_RUN_HOURS,
+    PID_FILTER_CHANGE_HOURS,
+    PID_TARGET_HUMIDITY,
+    PID_USE_VOC,
+    PID_SILENT_AUTOMATIC,
+    PID_TIME_PROFILE,
+    PID_DEADLINE,
+    PID_LOCAL_HUMIDITY,
+    PID_LOCAL_PRESSURE,
+    PID_LOCAL_TEMPERATURE,
+    PID_LOCAL_AIR_QUALITY,
+    PID_LOCAL_IAQ_ACCURACY,
+    PID_ZONE_COUNT,
+    PID_MODE_LOCK,
+    PID_NOTIFICATION,
     PID_MODE,
     PID_MODE_UNTIL,
     PID_NAME,
@@ -308,6 +324,10 @@ def _u32(state, key):
     return None
 
 
+def _first_value(*values):
+    return next((value for value in values if value is not None), None)
+
+
 def _str_val(state, key):
     v = state.get(key)
     if v and v[1]:
@@ -328,8 +348,8 @@ class ComfoSpot:
         self._lock = threading.Lock()
         self.zones: dict[int, str] = {}      # addr -> name
         self.sys_addrs: list[int] = []       # non-zone (system) object addresses
-        self._last_active_stages: dict[int, float] = {}
-        self._last_directions: dict[int, int] = {}
+        self._last_active_stages: dict[str, float] = {}
+        self._last_directions: dict[str, int] = {}
 
     # -- connection management --
     def _zone_name(self, addr: int) -> str:
@@ -382,6 +402,8 @@ class ComfoSpot:
             for addr in sorted(zone_addrs)
         }
 
+        self._validate_zone_names()
+
         # System objects (e.g. CO2 / device count) must be kept subscribed too,
         # otherwise the gateway stops pushing their values and they go stale.
         self.sys_addrs = sorted(
@@ -390,6 +412,24 @@ class ComfoSpot:
 
         if not self.zones:
             raise ComfoSpotError("No controllable zones found")
+
+    def _validate_zone_names(self) -> None:
+        """Reject ambiguous or missing names instead of routing unsafe writes."""
+        seen: set[str] = set()
+        for addr, name in self.zones.items():
+            if not name or name == f"Zone {addr}":
+                raise ComfoSpotError(f"Zone {addr} has no configured name")
+            key = name.strip().casefold()
+            if key in seen:
+                raise ComfoSpotError(f"Duplicate ventilation zone name: {name}")
+            seen.add(key)
+
+    def _resolve_zone(self, name: str) -> int:
+        """Resolve the current protocol address at the moment of writing."""
+        for addr, current_name in self.zones.items():
+            if current_name.strip().casefold() == name.strip().casefold():
+                return addr
+        raise ComfoSpotError(f"Ventilation zone not found: {name}")
 
     def _ensure(self) -> None:
         if self._client and self._client.is_alive():
@@ -414,6 +454,8 @@ class ComfoSpot:
                     client.subscribe(addr)
                 except OSError:
                     pass
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
             return self._snapshot()
 
     def _snapshot(self) -> dict:
@@ -424,16 +466,27 @@ class ComfoSpot:
             speed = _f32(st, (addr, PID_SPEED))
             mode = _u8(st, (addr, PID_MODE))
             if speed is not None and speed > 0:
-                self._last_active_stages[addr] = speed
+                self._last_active_stages[name.strip().casefold()] = speed
             if mode is not None and (mode & MODE_PRESET_MASK) != PRESET_MODES[PRESET_NIGHT]:
-                self._last_directions[addr] = mode & MODE_DIRECTION_MASK
-            zones[addr] = {
+                self._last_directions[name.strip().casefold()] = mode & MODE_DIRECTION_MASK
+            zones[name.strip().casefold()] = {
+                "address": addr,
                 "name": name,
                 "speed": speed,
                 "mode": mode,
                 "target_temp": _f32(st, (addr, PID_TARGET_TEMP)),
-                "humidity": _f32(st, (addr, PID_HUMIDITY)),
-                "temperature": _f32(st, (addr, PID_TEMPERATURE)),
+                "humidity": _first_value(_f32(st, (addr, PID_LOCAL_HUMIDITY)), _f32(st, (addr, PID_HUMIDITY))),
+                "temperature": _first_value(_f32(st, (addr, PID_LOCAL_TEMPERATURE)), _f32(st, (addr, PID_TEMPERATURE))),
+                "zone_number": _u8(st, (addr, PID_ZONE_NUMBER)),
+                "run_hours": _u32(st, (addr, PID_ZONE_RUN_HOURS)),
+                "filter_change_hours": _u32(st, (addr, PID_FILTER_CHANGE_HOURS)),
+                "target_humidity": _u8(st, (addr, PID_TARGET_HUMIDITY)),
+                "use_voc": _u8(st, (addr, PID_USE_VOC)),
+                "silent_automatic": _u8(st, (addr, PID_SILENT_AUTOMATIC)),
+                "time_profile": _u8(st, (addr, PID_TIME_PROFILE)),
+                "deadline": _u32(st, (addr, PID_DEADLINE)),
+                "air_quality": _first_value(_f32(st, (addr, PID_LOCAL_AIR_QUALITY)), _f32(st, (addr, PID_SYS_AIR_QUALITY))),
+                "iaq_accuracy": _first_value(_u8(st, (addr, PID_LOCAL_IAQ_ACCURACY)), _u8(st, (addr, PID_SYS_IAQ_ACCURACY))),
             }
         system: dict = {
             "pressure": None,
@@ -441,25 +494,35 @@ class ComfoSpot:
             "iaq_accuracy": None,
             "run_hours": None,
             "firmware": None,
+            "zone_count": None,
+            "mode_lock": None,
+            "notification": None,
         }
         for addr in self.sys_addrs:
+            for key, pid, decoder in (
+                ("zone_count", PID_ZONE_COUNT, _u8),
+                ("mode_lock", PID_MODE_LOCK, _u8),
+                ("notification", PID_NOTIFICATION, _str_val),
+            ):
+                if system[key] is None:
+                    system[key] = decoder(st, (addr, pid))
             if system["pressure"] is None:
-                system["pressure"] = _f32(st, (addr, PID_SYS_PRESSURE))
+                system["pressure"] = _first_value(_f32(st, (addr, PID_LOCAL_PRESSURE)), _f32(st, (addr, PID_SYS_PRESSURE)))
             if system["air_quality"] is None:
-                system["air_quality"] = _f32(st, (addr, PID_SYS_AIR_QUALITY))
+                system["air_quality"] = _first_value(_f32(st, (addr, PID_LOCAL_AIR_QUALITY)), _f32(st, (addr, PID_SYS_AIR_QUALITY)))
             if system["iaq_accuracy"] is None:
-                system["iaq_accuracy"] = _u8(st, (addr, PID_SYS_IAQ_ACCURACY))
+                system["iaq_accuracy"] = _first_value(_u8(st, (addr, PID_LOCAL_IAQ_ACCURACY)), _u8(st, (addr, PID_SYS_IAQ_ACCURACY)))
             if system["run_hours"] is None:
-                system["run_hours"] = _u32(st, (addr, PID_SYS_RUN_HOURS))
+                system["run_hours"] = _first_value(_u32(st, (addr, PID_ZONE_RUN_HOURS)), _u32(st, (addr, PID_SYS_RUN_HOURS)))
             if system["firmware"] is None:
                 system["firmware"] = _str_val(st, (addr, PID_SYS_FIRMWARE))
         return {"zones": zones, "system": system}
 
-    def last_active_stage(self, addr: int) -> float:
+    def last_active_stage(self, addr: str) -> float:
         """Return the zone speed remembered before a timed night-mode stop."""
         return self._last_active_stages.get(addr, DEFAULT_STAGE)
 
-    def set_stage(self, addr: int, stage: float) -> None:
+    def set_stage(self, name: str, stage: float) -> None:
         """Set a continuous fan speed and return the zone to normal operation."""
         stage = float(stage)
         if stage <= 0:
@@ -467,11 +530,14 @@ class ComfoSpot:
         stage = max(MIN_STAGE, min(MAX_STAGE, stage))
         with self._lock:
             self._ensure()
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            addr = self._resolve_zone(name)
             client = self._client
             mv = client.state.get((addr, PID_MODE))
             cur_mode = mv[1][0] if mv else 0
             direction = self._last_directions.get(
-                addr, cur_mode & MODE_DIRECTION_MASK
+                name, cur_mode & MODE_DIRECTION_MASK
             )
             properties = []
             if cur_mode & MODE_PRESET_MASK:
@@ -485,11 +551,11 @@ class ComfoSpot:
             reply = client.set_properties(addr, properties)
             if reply is None:
                 raise ComfoSpotError("No reply from gateway when setting stage")
-            self._last_active_stages[addr] = stage
-            self._last_directions[addr] = direction
+            self._last_active_stages[name] = stage
+            self._last_directions[name] = direction
 
     def set_operating_state(
-        self, addr: int, direction: int, stage: float | None = None
+        self, name: str, direction: int, stage: float | None = None
     ) -> None:
         """Atomically select airflow direction and an optional exact fan stage.
 
@@ -510,6 +576,9 @@ class ComfoSpot:
 
         with self._lock:
             self._ensure()
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            addr = self._resolve_zone(name)
             client = self._client
             current_mode = _u8(client.state, (addr, PID_MODE)) or 0
             current_stage = _f32(client.state, (addr, PID_SPEED))
@@ -524,7 +593,7 @@ class ComfoSpot:
             if target_stage is None and (
                 current_stage is None or current_stage <= 0
             ):
-                target_stage = self._last_active_stages.get(addr, DEFAULT_STAGE)
+                target_stage = self._last_active_stages.get(name, DEFAULT_STAGE)
 
             if target_stage is not None:
                 properties.append(
@@ -537,12 +606,12 @@ class ComfoSpot:
                     "No reply from gateway when setting ventilation operating mode"
                 )
 
-            self._last_directions[addr] = direction
+            self._last_directions[name] = direction
             if target_stage is not None:
-                self._last_active_stages[addr] = target_stage
+                self._last_active_stages[name] = target_stage
 
     def set_preset(
-        self, addr: int, preset: str, duration_minutes: int | None = None
+        self, name: str, preset: str, duration_minutes: int | None = None
     ) -> None:
         """Apply a manufacturer preset using the observed vendor-app payloads."""
         if preset not in PRESET_MODES:
@@ -554,14 +623,17 @@ class ComfoSpot:
 
         with self._lock:
             self._ensure()
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            addr = self._resolve_zone(name)
             client = self._client
             state = client.state
             current_mode = _u8(state, (addr, PID_MODE)) or 0
             current_speed = _f32(state, (addr, PID_SPEED))
             if current_speed is not None and current_speed > 0:
-                self._last_active_stages[addr] = current_speed
+                self._last_active_stages[name] = current_speed
             if (current_mode & MODE_PRESET_MASK) != PRESET_MODES[PRESET_NIGHT]:
-                self._last_directions[addr] = current_mode & MODE_DIRECTION_MASK
+                self._last_directions[name] = current_mode & MODE_DIRECTION_MASK
 
             properties = []
             if preset in (PRESET_NIGHT, PRESET_BOOST):
@@ -574,7 +646,7 @@ class ComfoSpot:
 
             if preset == PRESET_NORMAL:
                 mode_value = self._last_directions.get(
-                    addr, current_mode & MODE_DIRECTION_MASK
+                    name, current_mode & MODE_DIRECTION_MASK
                 )
             else:
                 mode_value = PRESET_MODES[preset]
@@ -584,7 +656,7 @@ class ComfoSpot:
                 properties.append((9, PID_SPEED, struct.pack("<f", 0.0)))
             elif preset in (PRESET_NORMAL, PRESET_AUTOMATIC):
                 speed = current_speed if current_speed and current_speed > 0 else (
-                    self._last_active_stages.get(addr, DEFAULT_STAGE)
+                    self._last_active_stages.get(name, DEFAULT_STAGE)
                 )
                 properties.append((9, PID_SPEED, struct.pack("<f", speed)))
 
@@ -594,26 +666,54 @@ class ComfoSpot:
                     f"No reply from gateway when setting {preset} preset"
                 )
 
-    def set_mode(self, addr: int, mode: int) -> None:
+    def set_mode(self, name: str, mode: int) -> None:
         """Change airflow direction without discarding the manufacturer preset."""
         with self._lock:
             self._ensure()
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            addr = self._resolve_zone(name)
             current_mode = _u8(self._client.state, (addr, PID_MODE)) or 0
             direction = mode & MODE_DIRECTION_MASK
             mode_value = (current_mode & MODE_PRESET_MASK) | direction
             reply = self._client.set_property(addr, 6, PID_MODE, bytes([mode_value]))
             if reply is None:
                 raise ComfoSpotError("No reply from gateway when setting mode")
-            self._last_directions[addr] = direction
+            self._last_directions[name] = direction
 
-    def set_target_temp(self, addr: int, temp: float) -> None:
+    def set_target_temp(self, name: str, temp: float) -> None:
         with self._lock:
             self._ensure()
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            addr = self._resolve_zone(name)
             reply = self._client.set_property(
                 addr, 9, PID_TARGET_TEMP, struct.pack("<f", float(temp))
             )
             if reply is None:
                 raise ComfoSpotError("No reply from gateway when setting target temp")
+
+    def reset_filters(self) -> None:
+        """Confirm a system-wide filter replacement, as in the Android app."""
+        with self._lock:
+            self._ensure()
+            client = self._client
+            self.zones = {addr: self._zone_name(addr) for addr in self.zones}
+            self._validate_zone_names()
+            writes = []
+            for addr in self.zones:
+                client.subscribe(addr)
+                hours = client.state.get((addr, PID_ZONE_RUN_HOURS))
+                previous = client.state.get((addr, PID_FILTER_CHANGE_HOURS))
+                if not hours or not previous or hours[0] != previous[0] or len(hours[1]) != len(previous[1]) or hours[0] != 4 or len(hours[1]) != 4:
+                    raise ComfoSpotError("Filter counters unavailable or unsupported")
+                writes.append((addr, hours[0], hours[1]))
+            if not writes:
+                raise ComfoSpotError("No filter counters found")
+            for addr, ptype, value in writes:
+                reply = client.set_property(addr, ptype, PID_FILTER_CHANGE_HOURS, value)
+                if not reply or reply.get("result") != 0:
+                    raise ComfoSpotError(f"Filter reset failed at {addr}; earlier zones may have been reset")
 
     def close(self) -> None:
         with self._lock:

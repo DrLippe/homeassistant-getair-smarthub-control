@@ -35,9 +35,9 @@ class ComfoSpotTargetTemp(ComfoSpotZoneEntity, NumberEntity):
     _attr_native_step = 0.5
     _attr_mode = NumberMode.BOX
 
-    def __init__(self, coordinator: ComfoSpotCoordinator, addr: int) -> None:
+    def __init__(self, coordinator: ComfoSpotCoordinator, addr: str) -> None:
         super().__init__(coordinator, addr)
-        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone{addr}_target_temp"
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone_name_{addr}_target_temp"
 
     @property
     def native_value(self) -> float | None:

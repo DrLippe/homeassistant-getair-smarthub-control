@@ -31,7 +31,7 @@ class ComfoSpotEntity(CoordinatorEntity[ComfoSpotCoordinator]):
 class ComfoSpotZoneEntity(ComfoSpotEntity):
     """Base entity bound to a single ventilation zone (its own sub-device)."""
 
-    def __init__(self, coordinator: ComfoSpotCoordinator, addr: int) -> None:
+    def __init__(self, coordinator: ComfoSpotCoordinator, addr: str) -> None:
         super().__init__(coordinator)
         self._addr = addr
 
@@ -39,7 +39,7 @@ class ComfoSpotZoneEntity(ComfoSpotEntity):
     def device_info(self) -> DeviceInfo:
         zone_name = self._zone.get("name") or f"Zone {self._addr}"
         return DeviceInfo(
-            identifiers={(DOMAIN, f"{self.coordinator.entry.entry_id}_zone{self._addr}")},
+            identifiers={(DOMAIN, f"{self.coordinator.entry.entry_id}_zone_name_{self._addr}")},
             name=zone_name,
             manufacturer="Zehnder / getair",
             model="ComfoSpot 55",

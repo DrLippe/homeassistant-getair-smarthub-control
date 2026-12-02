@@ -21,7 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, IAQ_ACCURACY_STATES
+from .const import DOMAIN, IAQ_ACCURACY_STATES, FILTER_INTERVAL_HOURS
 from .coordinator import ComfoSpotCoordinator
 from .entity import ComfoSpotEntity, ComfoSpotZoneEntity
 
@@ -49,6 +49,64 @@ ZONE_SENSORS: tuple[ComfoSpotZoneSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1,
         value_fn=lambda z: z.get("humidity"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="air_quality",
+        name="Luftqualität",
+        device_class=SensorDeviceClass.AQI,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("air_quality"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="run_hours",
+        name="Betriebsstunden",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("run_hours"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="filter_change_hours",
+        name="Betriebsstunden beim letzten Filterwechsel",
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("filter_change_hours"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="target_humidity",
+        name="Soll-Luftfeuchtigkeit",
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("target_humidity"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="zone_number",
+        name="Zonennummer",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("zone_number"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="time_profile",
+        name="Zeitprofil",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("time_profile"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="use_voc",
+        name="VOC-Automatik",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("use_voc"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="silent_automatic",
+        name="Leise Automatik",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("silent_automatic"),
+    ),
+    ComfoSpotZoneSensorDescription(
+        key="iaq_accuracy",
+        name="Luftqualität Genauigkeit",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("iaq_accuracy"),
     ),
 )
 
@@ -96,6 +154,24 @@ SYSTEM_SENSORS: tuple[ComfoSpotSystemSensorDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda s: IAQ_ACCURACY_STATES.get(s.get("iaq_accuracy")),
     ),
+    ComfoSpotSystemSensorDescription(
+        key="zone_count",
+        name="Zonenanzahl",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("zone_count"),
+    ),
+    ComfoSpotSystemSensorDescription(
+        key="mode_lock",
+        name="Modussperre",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("mode_lock"),
+    ),
+    ComfoSpotSystemSensorDescription(
+        key="notification",
+        name="Systemmeldung",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda state: state.get("notification"),
+    ),
 )
 
 
@@ -112,6 +188,7 @@ async def async_setup_entry(
             entities.append(ComfoSpotZoneSensor(coordinator, addr, desc))
     for desc in SYSTEM_SENSORS:
         entities.append(ComfoSpotSystemSensor(coordinator, desc))
+    entities.append(ComfoSpotFilterPerformance(coordinator))
     async_add_entities(entities)
 
 
@@ -123,12 +200,12 @@ class ComfoSpotZoneSensor(ComfoSpotZoneEntity, SensorEntity):
     def __init__(
         self,
         coordinator: ComfoSpotCoordinator,
-        addr: int,
+        addr: str,
         description: ComfoSpotZoneSensorDescription,
     ) -> None:
         super().__init__(coordinator, addr)
         self.entity_description = description
-        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone{addr}_{description.key}"
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone_name_{addr}_{description.key}"
 
     @property
     def native_value(self) -> float | None:
@@ -152,3 +229,29 @@ class ComfoSpotSystemSensor(ComfoSpotEntity, SensorEntity):
     @property
     def native_value(self) -> float | int | str | None:
         return self.entity_description.value_fn(self.coordinator.data["system"])
+
+
+class ComfoSpotFilterPerformance(ComfoSpotEntity, SensorEntity):
+    """System-wide remaining filter life, based on the most-used zone."""
+
+    _attr_name = "Filterleistung"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:air-filter"
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator: ComfoSpotCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_system_filter_performance"
+
+    @property
+    def native_value(self) -> float | None:
+        ages = []
+        for zone in self.coordinator.data["zones"].values():
+            hours = zone.get("run_hours")
+            last = zone.get("filter_change_hours")
+            if hours is None or last is None:
+                return None
+            ages.append(max(0, hours - last))
+        if not ages:
+            return None
+        return max(0.0, 100.0 - max(ages) * 100.0 / FILTER_INTERVAL_HOURS)

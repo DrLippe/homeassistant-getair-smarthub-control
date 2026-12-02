@@ -40,9 +40,9 @@ class ComfoSpotFan(ComfoSpotZoneEntity, FanEntity):
     _attr_speed_count = 100
     _attr_preset_modes = list(FAN_OPERATING_MODES)
 
-    def __init__(self, coordinator: ComfoSpotCoordinator, addr: int) -> None:
+    def __init__(self, coordinator: ComfoSpotCoordinator, addr: str) -> None:
         super().__init__(coordinator, addr)
-        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone{addr}_fan"
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone_name_{addr}_fan"
 
     @property
     def _stage(self) -> float:

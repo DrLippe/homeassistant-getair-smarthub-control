@@ -29,9 +29,9 @@ class ComfoSpotModeSelect(ComfoSpotZoneEntity, SelectEntity):
     _attr_translation_key = "ventilation_mode"
     _attr_options = list(MODES.keys())
 
-    def __init__(self, coordinator: ComfoSpotCoordinator, addr: int) -> None:
+    def __init__(self, coordinator: ComfoSpotCoordinator, addr: str) -> None:
         super().__init__(coordinator, addr)
-        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone{addr}_mode"
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_zone_name_{addr}_mode"
 
     @property
     def current_option(self) -> str | None:
